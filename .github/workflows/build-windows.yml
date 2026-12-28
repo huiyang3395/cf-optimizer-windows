@@ -1,0 +1,55 @@
+name: Build Windows EXE and Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "0"
+          go build -trimpath -ldflags="-s -w" -o CFOptimizer-Windows.exe .
+          Get-Item CFOptimizer-Windows.exe | Select-Object Name, Length
+          (Get-FileHash CFOptimizer-Windows.exe -Algorithm SHA256).Hash.ToLower() + "  CFOptimizer-Windows.exe" | Out-File -Encoding ascii CFOptimizer-Windows.exe.sha256
+          Compress-Archive -Path CFOptimizer-Windows.exe, README.md -DestinationPath CFOptimizer-Windows.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CFOptimizer-Windows
+          path: |
+            CFOptimizer-Windows.exe
+            CFOptimizer-Windows.zip
+            CFOptimizer-Windows.exe.sha256
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $tag = "v$version"
+          $notes = "双击运行的 Windows IP 优选软件 v$version：扫描/测速/筛选/导出/节点/Telegram/运营商/历史，每个结果带证据链。使用前关掉代理/VPN。未签名程序首次运行 SmartScreen 选「更多信息 → 仍要运行」。SHA256 见附件。"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag CFOptimizer-Windows.exe CFOptimizer-Windows.zip CFOptimizer-Windows.exe.sha256 --clobber
+          } else {
+            gh release create $tag CFOptimizer-Windows.exe CFOptimizer-Windows.zip CFOptimizer-Windows.exe.sha256 --title "CFOptimizer Windows $tag" --notes $notes
+          }
